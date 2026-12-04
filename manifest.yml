@@ -5,6 +5,8 @@ default_versions:
   version: 22.x
 - name: python
   version: 3.13.x
+- name: jre
+  version: 21.x
 include_files:
 - CHANGELOG
 - CONTRIBUTING.md
@@ -53,6 +55,27 @@ dependency_deprecation_dates:
   date: 2031-10-07
   link: https://peps.python.org/pep-0790/
 dependencies:
+- name: jre
+  version: 25.0.5.1
+  uri: https://github.com/SAP/SapMachine/releases/download/sapmachine-25.0.5.1/sapmachine-jre-25.0.5.1_linux-x64_bin.tar.gz
+  sha256: 7ccb72aaa1f43136f2c1c69f9e74af2a7e9d10a7dc81955a95c9920b18d8395f
+  cf_stacks:
+  - cflinuxfs3
+  - cflinuxfs4
+- name: jre
+  version: 21.0.13.1
+  uri: https://github.com/SAP/SapMachine/releases/download/sapmachine-21.0.13.1/sapmachine-jre-21.0.13.1_linux-x64_bin.tar.gz
+  sha256: 6cb4df182dc9efd3cd37722517832e402cd1beed4f7e3d4d9b58abeb3e949ae9
+  cf_stacks:
+  - cflinuxfs3
+  - cflinuxfs4
+- name: jre
+  version: 17.0.21.1
+  uri: https://github.com/SAP/SapMachine/releases/download/sapmachine-17.0.21.1/sapmachine-jre-17.0.21.1_linux-x64_bin.tar.gz
+  sha256: 99466735546afbcf7aabdea6e2a6b7bcd0a9150f7418babd0d2b73d70a2ef54c
+  cf_stacks:
+  - cflinuxfs3
+  - cflinuxfs4
 - name: node
   version: 22.23.5
   uri: https://buildpacks.cloudfoundry.org/dependencies/node/node_22.23.5_linux_x64_cflinuxfs4_09edae1a.tgz
