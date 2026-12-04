@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver"
+	"github.com/magiconair/properties"
 
 	"github.com/cloudfoundry/nodejs-buildpack/src/nodejs/package_json"
 
@@ -65,30 +66,32 @@ type Stager interface {
 }
 
 type Supplier struct {
-	Stager                 Stager
-	Manifest               Manifest
-	Installer              Installer
-	Log                    *libbuildpack.Logger
-	Logfile                *os.File
-	Command                Command
-	NodeVersion            string
-	PackageJSONNodeVersion string
-	NvmrcNodeVersion       string
-	YarnVersion            string
-	NPMVersion             string
-	PreBuild               string
-	StartScript            string
-	HasDevDependencies     bool
-	PostBuild              string
-	UseYarn                bool
-	UsesYarnWorkspaces     bool
-	UsePNPM                bool
-	UsesPNPMWorkspaces     bool
-	UsesYarnBerry          bool
-	IsVendored             bool
-	Yarn                   Yarn
-	PNPM                   PNPM
-	NPM                    NPM
+	Stager                      Stager
+	Manifest                    Manifest
+	Installer                   Installer
+	Log                         *libbuildpack.Logger
+	Logfile                     *os.File
+	Command                     Command
+	NodeVersion                 string
+	JavaVersion                 string
+	PackageJSONNodeVersion      string
+	NvmrcNodeVersion            string
+	gradlePropertiesJavaVersion string
+	YarnVersion                 string
+	NPMVersion                  string
+	PreBuild                    string
+	StartScript                 string
+	HasDevDependencies          bool
+	PostBuild                   string
+	UseYarn                     bool
+	UsesYarnWorkspaces          bool
+	UsePNPM                     bool
+	UsesPNPMWorkspaces          bool
+	UsesYarnBerry               bool
+	IsVendored                  bool
+	Yarn                        Yarn
+	PNPM                        PNPM
+	NPM                         NPM
 }
 
 var LTS = map[string]int{
@@ -105,6 +108,28 @@ func Run(s *Supplier) error {
 		}
 
 		s.Log.BeginStep("Installing binaries")
+
+		// get java version for the jre installation, only support gradle.properties, because build.gradle
+		// needs to be interpreted by gradle which requires an installed jre (chicken-egg)
+		if err := s.LoadGradleProperties(); err != nil {
+			s.Log.Error("Unable to load gradle.properties: %s", err.Error())
+			return err
+		}
+
+		if s.gradlePropertiesJavaVersion == "" {
+			s.Log.Warning("Java version (java.runtime.version) not specified in gradle.properties file. Using default JRE version.")
+		}
+
+		if err := s.ChooseJavaVersion(); err != nil {
+			s.Log.Error("Unable to install Java: %s", err.Error())
+			return err
+		}
+
+		s.Log.BeginStep("Installing JRE")
+		if err := s.InstallJRE(); err != nil {
+			s.Log.Error("Unable to install JRE: %s", err.Error())
+			return err
+		}
 
 		if err := s.LoadPackageJSON(); err != nil {
 			s.Log.Error("Unable to load package.json: %s", err.Error())
@@ -689,6 +714,28 @@ func formatNvmrcContent(version string) string {
 	}
 }
 
+func (s *Supplier) LoadGradleProperties() error {
+	gradlePropertiesFile := filepath.Join(s.Stager.BuildDir(), "gradle.properties")
+	if gradlePropertiesExists, err := libbuildpack.FileExists(gradlePropertiesFile); err != nil {
+		return err
+	} else if !gradlePropertiesExists {
+		return nil
+	}
+
+	p, err := properties.LoadFile(gradlePropertiesFile, properties.UTF8)
+	if err != nil {
+		return err
+	}
+
+	// jre version
+	// src: https://docs.gradle.org/8.7/userguide/build_environment.html#sec:gradle_system_properties
+	javaVersionString := p.GetString("java.runtime.version", "")
+
+	s.gradlePropertiesJavaVersion = javaVersionString
+
+	return nil
+}
+
 func (s *Supplier) LoadNvmrc() error {
 	if nvmrcExists, err := libbuildpack.FileExists(filepath.Join(s.Stager.BuildDir(), ".nvmrc")); err != nil {
 		return err
@@ -740,6 +787,31 @@ func (s *Supplier) ChooseNodeVersion() error {
 	return nil
 }
 
+func (s *Supplier) ChooseJavaVersion() error {
+	var (
+		selectedVersion string
+		err             error
+	)
+
+	versions := s.Manifest.AllDependencyVersions("jre")
+
+	if s.gradlePropertiesJavaVersion != "" {
+		if selectedVersion, err = libbuildpack.FindMatchingVersion(s.gradlePropertiesJavaVersion, versions); err != nil {
+			return err
+		}
+	} else {
+		if dep, err := s.Manifest.DefaultVersion("jre"); err != nil {
+			return err
+		} else {
+			selectedVersion = dep.Version
+		}
+	}
+
+	s.JavaVersion = selectedVersion
+
+	return nil
+}
+
 func (s *Supplier) WarnNodeEngine() {
 	docsLink := "http://docs.cloudfoundry.org/buildpacks/node/node-tips.html"
 
@@ -770,6 +842,65 @@ func (s *Supplier) WarnNodeEngine() {
 	if strings.HasPrefix(s.PackageJSONNodeVersion, ">") {
 		s.Log.Warning("Dangerous semver range (>) in engines.node. See: %s", docsLink)
 	}
+}
+
+func (s *Supplier) InstallJRE() error {
+	dep := libbuildpack.Dependency{
+		Name:    "jre",
+		Version: s.JavaVersion,
+	}
+
+	jreInstallDir := filepath.Join(s.Stager.DepDir(), "jre")
+
+	err := s.Installer.InstallDependency(dep, jreInstallDir)
+	if err != nil {
+		return err
+	}
+	// jre has one subfolder, e.g. "sapmachine-jre-17.0.9"
+	outputDirRead, _ := os.Open(jreInstallDir)
+	files, err := outputDirRead.ReadDir(0)
+
+	if err != nil {
+		return err
+	}
+
+	lastDir := files[len(files)-1].Name()
+
+	s.Log.Info("Last dir %s", lastDir)
+
+	if err := s.Stager.LinkDirectoryInDepDir(filepath.Join(jreInstallDir, lastDir, "bin"), filepath.Join(lastDir, "bin")); err != nil {
+		return err
+	}
+
+	os.Setenv("JAVA_HOME", fmt.Sprintf("%s", filepath.Join(s.Stager.DepDir(), lastDir)))
+	os.Setenv("PATH", fmt.Sprintf("%s:%s", os.Getenv("PATH"), filepath.Join(s.Stager.DepDir(), lastDir, "bin")))
+
+	buffer := new(bytes.Buffer)
+	if err := s.Command.Execute(s.Stager.BuildDir(), buffer, buffer, "java", "--version"); err != nil {
+		return err
+	}
+
+	javaVersion := strings.TrimSpace(buffer.String())
+	s.Log.Info("Installed java %s", javaVersion)
+	s.Log.Info("build dir %s", s.Stager.BuildDir())
+	s.Log.Info("path %s", os.Getenv("PATH"))
+
+	// env setup
+
+	if err := s.Stager.WriteEnvFile("JAVA_HOME", filepath.Join(s.Stager.DepDir(), lastDir)); err != nil {
+		return err
+	}
+
+	scriptContents := `export JAVA_HOME=%[1]s
+	export PATH=$PATH:"$HOME/bin":$JAVA_HOME/bin
+	`
+
+	s.Stager.WriteProfileD("jre.sh",
+		fmt.Sprintf(scriptContents,
+			filepath.Join("$DEPS_DIR", s.Stager.DepsIdx(), lastDir),
+		))
+
+	return nil
 }
 
 func (s *Supplier) InstallNode() error {

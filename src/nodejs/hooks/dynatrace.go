@@ -1,10 +1,11 @@
 package hooks
 
 import (
+	dynatrace "github.com/Dynatrace/libbuildpack-dynatrace"
 	"github.com/cloudfoundry/libbuildpack"
-	"github.com/Dynatrace/libbuildpack-dynatrace"
 )
 
 func init() {
-	libbuildpack.AddHook(dynatrace.NewHook("nodejs", "process"))
+	// enable monitoring for Node.JS, JVM, and the process itself
+	libbuildpack.AddHook(dynatrace.NewHook("nodejs", "java", "process"))
 }
